@@ -19,6 +19,24 @@ contract AuditLab {
     mapping(uint256 => Audit) public audits; 
     uint256 public auditCount; 
 
+
+    //보안 및 검증용 모디파이어
+
+    //1. 지정된 전문가만 통과
+    modifier onlyExpert(uint256 _id){
+        //이 진단의 담당 전문가가 함수를 누른 msg.sender인지 확인
+        require(msg.sender == audits[_id].expert, "Only the assigned expert can submit");
+        _; // 검사 통과했으면 함수 실행
+    }
+
+   // 2. 특정 상태일 때만 실행을 허용 (상태 검사)
+    modifier inStatus(uint256 _id, Status _status) {
+        // 현재 이 진단의 상태가 내가 원하는 상태(_status)인지 확인
+        require(audits[_id].status == _status, "Invalid status for this action");
+        _;
+    }
+
+
     // 이벤트 (나중에 프론트엔드 팀원이 "진단 요청됐네!"라고 알 수 있게 신호를 보냅니다)
     event AuditRequested(uint256 indexed id, address indexed client, uint256 fee);
 
@@ -49,15 +67,14 @@ contract AuditLab {
     event AuditCompleted(uint256 indexed id, string reportHash);
 
     //전문가가 보고서를 제출하고 수수료를 정산받는 함수
-    function submitReport(uint256 _id, string memory _reportHash) public {
-        // [보안 검증 1] 이 진단 번호가 유효한지 확인
+    
+    function submitReport(uint256 _id, string memory _reportHash)
+    public 
+    onlyExpert(_id) 
+    inStatus(_id, Status.Pending)
+    {
+        // [보안 검증 1] 이 진단 번호가 유효한지 확인, 공통은 모디파이러로
         require(_id > 0 && _id <= auditCount, "Invalid audit ID");
-        
-        // [보안 검증 2] 오직 지정된 전문가만 이 함수를 실행할 수 있음 (매우 중요!)
-        require(msg.sender == audits[_id].expert, "Only the assigned expert can submit");
-        
-        // [보안 검증 3] 이미 완료된 건인지 확인 (중복 정산 방지)
-        require(audits[_id].status == Status.Pending, "Audit is not in pending status");
 
         // 2. 데이터 업데이트 (상태 변경 및 해시 기록)
         audits[_id].reportHash = _reportHash;
@@ -70,5 +87,27 @@ contract AuditLab {
 
         // 4. 이벤트 발행
         emit AuditCompleted(_id, _reportHash);
+    }
+
+    //특정 진단의 상세 정보를 조회할 수 있는 함수
+    function getAudit(uint256 _id) public view returns(
+        uint256 id,
+        address client,
+        address expert,
+        uint256 fee,
+        string memory reportHash,
+        Status status
+    ) {
+        // 장부(audits)에서 해당 번호의 바구니를 꺼냅니다.
+        Audit storage a = audits[_id];
+
+        return(
+            a.id,
+            a.client,
+            a.expert,
+            a.fee,
+            a.reportHash,
+            a.status
+        );
     }
 }
