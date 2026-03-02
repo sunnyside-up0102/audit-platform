@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+contract AuditLab {
+    // 진단 상태 정의 (부동산의 '판매중/완료'와 같은 원리)
+    enum Status { Pending, Progress, Completed, Cancelled } 
+
+    // 기업 진단 정보를 담는 바구니 (Struct)
+    struct Audit {
+        uint256 id;           // 진단 고유 번호
+        address client;       // 의뢰 기업 주소 
+        address expert;       // 담당 전문가 주소 
+        uint256 fee;          // 수수료 (에스크로 금액) 
+        string reportHash;    // 보고서 지문 (데이터 조작 방지) 
+        Status status;        // 현재 진행 상태 
+    }
+
+    // 데이터 저장소 (Mapping)
+    mapping(uint256 => Audit) public audits; 
+    uint256 public auditCount; 
+
+    // 이벤트 (나중에 프론트엔드 팀원이 "진단 요청됐네!"라고 알 수 있게 신호를 보냅니다)
+    event AuditRequested(uint256 indexed id, address indexed client, uint256 fee);
+
+    //기업이 진단을 요청하며 수수료를 예치하는 함수
+    function requestAudit(address _expert) public payable {
+        // 보안 검증: 수수료가 0보다 커야 함
+        require(msg.value > 0, "Fee must be greater than 0");
+        // 보안 검증: 전문가는 주소가 있어야 함
+        require(_expert != address(0), "Invalid expert address");
+
+        auditCount++; // 새로운 진단 ID 생성
+
+        // 데이터 저장 
+        audits[auditCount] = Audit({
+            id: auditCount,
+            client: msg.sender,     // 함수를 호출한 기업의 주소
+            expert: _expert,        // 선택된 전문가의 주소
+            fee: msg.value,         // 보낸 ETH 금액 (에스크로 잠금)
+            reportHash: "",         // 아직 보고서가 없으므로 빈값
+            status: Status.Pending  // 초기 상태는 Pending(대기)
+        });
+
+        // 이벤트 발행 (프론트엔드 알림용)
+        emit AuditRequested(auditCount, msg.sender, msg.value);
+    }
+
+    //보고서 제출 완료를 알리는 새로운 이벤트 정의
+    event AuditCompleted(uint256 indexed id, string reportHash);
+
+    //전문가가 보고서를 제출하고 수수료를 정산받는 함수
+    function submitReport(uint256 _id, string memory _reportHash) public {
+        // [보안 검증 1] 이 진단 번호가 유효한지 확인
+        require(_id > 0 && _id <= auditCount, "Invalid audit ID");
+        
+        // [보안 검증 2] 오직 지정된 전문가만 이 함수를 실행할 수 있음 (매우 중요!)
+        require(msg.sender == audits[_id].expert, "Only the assigned expert can submit");
+        
+        // [보안 검증 3] 이미 완료된 건인지 확인 (중복 정산 방지)
+        require(audits[_id].status == Status.Pending, "Audit is not in pending status");
+
+        // 2. 데이터 업데이트 (상태 변경 및 해시 기록)
+        audits[_id].reportHash = _reportHash;
+        audits[_id].status = Status.Completed;
+
+        // 3. 자동 정산: 컨트랙트가 들고 있던 돈을 전문가에게 전송
+        uint256 payment = audits[_id].fee;
+        (bool success, ) = payable(msg.sender).call{value: payment}("");
+        require(success, "Transfer failed");
+
+        // 4. 이벤트 발행
+        emit AuditCompleted(_id, _reportHash);
+    }
+}
